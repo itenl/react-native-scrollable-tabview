@@ -106,7 +106,7 @@ function App() {
               onRefresh,
               onEndReached,
             }) => {
-              // The code is required
+              // 可选，保留此调用可兼容旧版本
               initScreen();
               const [datetime, setDatetime] = useState(Date.now());
               useEffect(() => {
@@ -288,7 +288,7 @@ Name              | Type     | Description
 **`layoutHeight.header`**            | Number   | Header 高度
 **`layoutHeight.tabs`**            | Number   | Tabs 高度
 **`layoutHeight.screen`**            | Number   | 视图 高度
-**`initScreen`**            | Function   | (仅在函数组件) 如果是函数组件则必须调用
+**`initScreen`**            | Function   | (仅在函数组件) 可选的兼容方法，页面现在会在挂载时自动登记
 **`onRefresh`**            | Function   | (仅在函数组件) < [阅读 onRefresh 描述](#InjectionLifecycle) >
 **`onEndReached`**            | Function   | (仅在函数组件) < [阅读 onEndReached 描述](#InjectionLifecycle) >
 
@@ -297,6 +297,16 @@ Name              | Type     | Description
 Name              | Type     | Description
 ----------------- | -------- | -----------
 **`screenContext`**            | Object   | 获取 Screen 上下文
+
+### 函数组件的回调登记
+
+在每次渲染中调用注入的 `onRefresh(callback)` 和 `onEndReached(callback)`，使回调使用最新的 props 与 state。每个挂载的页面独立保存回调，并在卸载时清理。`enableCachePage={false}` 时返回原标签页也会自动登记新页面，原有 `initScreen()` 调用可以保留。
+
+对于函数页面，`getCurrentRef()` 返回每次挂载独立的登记对象，包含已登记的 `onRefresh` / `onEndReached` 方法；类组件仍返回真实组件实例。
+
+### 回归测试
+
+使用 Node.js 18 或更新版本，执行 `npm ci --legacy-peer-deps` 后运行 `npm test`。测试使用 React 17 执行组件生命周期，并替换 React Native / Carousel 组件，不代替 iOS / Android 集成测试，也不代表库支持的 RN 版本范围。
 
 ## <a name="KnownIssues"/>Known Issues
 - 如果你仅仅是新增 `Stack` 可以 `Push` 即可，但如果需要更新或者删除 `Stack` 请使用 [clearStacks](#Method) 后在添加你所需要的 `Stacks`

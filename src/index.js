@@ -5,7 +5,7 @@ import Carousel from '@itenl/react-native-snap-carousel';
 import HocComponent from './HocComponent';
 import _throttle from 'lodash.throttle';
 import packagejson from '../package.json';
-import { initScreen, triggerOnce, refreshMap, onRefresh, triggerRefresh, onEndReached, triggerEndReached } from './useRefreshEndReached';
+import { refreshMap, triggerRefresh, triggerEndReached } from './useRefreshEndReached';
 const deviceWidth = Dimensions.get('window').width;
 
 const AnimatedSectionList = Animated.createAnimatedComponent(SectionList);
@@ -125,6 +125,13 @@ export default class ScrollableTabView extends React.Component {
     this._initial(newProps, true);
   }
 
+  componentWillUnmount() {
+    this._isUnmounted = true;
+    this._pendingEndReached.clear();
+    this._throttleCallback.cancel();
+    clearTimeout(this._processTimer);
+  }
+
   _initialState() {
     return {
       checkedIndex: this._getFirstIndex(),
@@ -136,6 +143,9 @@ export default class ScrollableTabView extends React.Component {
 
   _initialProperty() {
     const { screenScrollThrottle } = this.props;
+    this._screenEntries = [];
+    this._pendingEndReached = new Map();
+    this._isUnmounted = false;
     this.scroll2VerticalPos = new Animated.Value(0);
     this.scroll2HorizontalPos = new Animated.Value(0);
     this.tabsMeasurements = [];
@@ -195,9 +205,10 @@ export default class ScrollableTabView extends React.Component {
    */
   _toProcess(props) {
     if (props.stacks && props.stacks.length && props.stacks.length != this.stacks.length && props.firstIndex != this.state.checkedIndex) {
-      const timer = setTimeout(() => {
-        this._onTabviewChange(false, props.firstIndex);
-        clearTimeout(timer);
+      clearTimeout(this._processTimer);
+      this._processTimer = setTimeout(() => {
+        this._processTimer = null;
+        if (!this._isUnmounted) this._onTabviewChange(false, props.firstIndex);
       });
     }
   }
@@ -229,31 +240,41 @@ export default class ScrollableTabView extends React.Component {
   }
 
   _getWrapChildren(props) {
-    return (
-      props.stacks &&
-      props.stacks.map((item, index) => {
-        if (item.screen) {
-          if (this.isClassCompoent(item.screen) && !item.screen.__HOCNAME__) {
-            this._makeStacksID(item);
-            item.screen = HocComponent(item.screen, this._setCurrentRef(index, item.__id__));
-          } else {
-            this._makeStacksID(item);
-            triggerOnce(item.screen, this._setCurrentRef(index, item.__id__));
-          }
+    const previousEntries = this._screenEntries;
+    this._screenEntries = [];
+    return (props.stacks || []).map((item, index) => {
+      // Keep wrappers stable across parent renders without changing caller-owned stack descriptors.
+      const stack = { ...item };
+      if (item.screen) {
+        const previous = previousEntries[index];
+        if (previous && previous.screen === item.screen && previous.sourceID === item.__id__) {
+          stack.__id__ = previous.id;
+          stack.screen = previous.component;
+          this._screenEntries[index] = previous;
+        } else {
+          this._makeStacksID(stack);
+          stack.screen = HocComponent(item.screen, this._setCurrentRef(index, stack.__id__), this._toggledRefreshing);
+          this._screenEntries[index] = { screen: item.screen, sourceID: item.__id__, id: stack.__id__, component: stack.screen };
         }
-        return item;
-      })
-    );
+      }
+      return stack;
+    });
   }
 
   _setCurrentRef(index, id) {
     return ref => {
-      if (this.state.refsObj[index] && this.state.refsObj[index] === ref) return;
-      this.state.refsObj[index] = ref;
-      this.state.refsObj[index].__id__ = id;
-      this.setState({
-        refsObj: this.state.refsObj
-      });
+      if (this._isUnmounted || this.stacks[index]?.__id__ !== id || this.state.refsObj[index] === ref) return;
+      if (ref) ref.__id__ = id;
+      this.setState(
+        state => ({ refsObj: { ...state.refsObj, [index]: ref } }),
+        () => {
+          if (ref && this.state.checkedIndex === index) {
+            const pending = this._pendingEndReached.get(id);
+            this._pendingEndReached.delete(id);
+            pending && pending();
+          }
+        }
+      );
     };
   }
 
@@ -261,6 +282,10 @@ export default class ScrollableTabView extends React.Component {
     this.tabs = [];
     this.badges = [];
     this.stacks = [];
+    this._screenEntries = [];
+    this._pendingEndReached.clear();
+    this._throttleCallback.cancel();
+    clearTimeout(this._processTimer);
     this.setState(
       {
         ...this._initialState()
@@ -325,7 +350,7 @@ export default class ScrollableTabView extends React.Component {
     this.setState({});
   };
 
-  _getProps(props, screen) {
+  _getProps(props) {
     return Object.assign(
       {
         refresh: this._refresh,
@@ -333,22 +358,12 @@ export default class ScrollableTabView extends React.Component {
         toTabView: this.toTabView,
         layoutHeight: this.layoutHeight
       },
-      !!screen && {
-        initScreen: () => initScreen(screen),
-        onRefresh: callback => {
-          if (!screen.onRefresh) {
-            screen.onRefresh = () => callback(this._toggledRefreshing);
-          }
-          onRefresh(screen, callback);
-        },
-        onEndReached: callback => onEndReached(screen, callback)
-      },
       props || {}
     );
   }
 
   _renderSticky() {
-    const stacks = this.props.stacks[this.state.checkedIndex];
+    const stacks = this.stacks[this.state.checkedIndex];
     const ref = this.getCurrentRef();
     if (stacks && stacks.sticky && typeof stacks.sticky == 'function' && ref && stacks.__id__ === ref.__id__) {
       // 用于自动同步 Screen 数据流改变后仅会 render 自身 Screen 的问题，用于自动同步 screenContext 给吸顶组件
@@ -548,6 +563,7 @@ export default class ScrollableTabView extends React.Component {
       if (!isCarouselScroll && toTabsOnTab) return this._scrollTo(0);
       return void 0;
     }
+    this._pendingEndReached.clear();
     let state = {
         checkedIndex: index,
         lazyIndexs: this.state.lazyIndexs
@@ -604,22 +620,33 @@ export default class ScrollableTabView extends React.Component {
             !enableCachePage && this.state.checkedIndex == index && { minHeight: screenHeight }
           ]}
         >
-          <item.screen {...this._getProps(mappingProps, !this.isClassCompoent(item.screen) && item.screen)} {...(item.toProps || {})} />
+          <item.screen {...this._getProps(mappingProps)} {...(item.toProps || {})} />
         </View>
       )
     );
   }
 
   _onEndReached() {
+    const index = this.state.checkedIndex;
+    const stack = this.stacks[index];
+    if (this._isUnmounted || index == null || !stack) return;
+    const id = stack.__id__;
     const next = () => {
-      const ref = this.getCurrentRef();
-      !ref && this._displayConsole(`The Screen Ref is lost when calling onEndReached. Please confirm whether the Stack is working properly.(index: ${this.state.checkedIndex})`);
-      !!ref && this.isClassCompoent(ref.constructor) ? ref && ref.onEndReached && typeof ref.onEndReached === 'function' && ref.onEndReached() : triggerEndReached(ref);
+      if (this._isUnmounted || this.state.checkedIndex !== index || this.stacks[index]?.__id__ !== id) return;
+      const ref = this.getCurrentRef(index);
+      if (!ref || ref.__id__ !== id) {
+        // Native layout events can arrive before React commits the selected screen's ref.
+        this._pendingEndReached.set(id, next);
+        return;
+      }
+      if (this.isClassCompoent(ref.constructor)) {
+        if (typeof ref.onEndReached === 'function') ref.onEndReached();
+      } else {
+        triggerEndReached(ref);
+      }
     };
-    if (this.state.checkedIndex != null) {
-      const { onBeforeEndReached } = this.props;
-      onBeforeEndReached && typeof onBeforeEndReached === 'function' ? onBeforeEndReached(next) : next();
-    }
+    const { onBeforeEndReached } = this.props;
+    onBeforeEndReached && typeof onBeforeEndReached === 'function' ? onBeforeEndReached(next) : next();
   }
 
   _toggledRefreshing(status) {

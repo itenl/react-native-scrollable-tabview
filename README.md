@@ -106,7 +106,7 @@ function App() {
               onRefresh,
               onEndReached,
             }) => {
-              // The code is required
+              // Optional; retained for compatibility with older releases
               initScreen();
               const [datetime, setDatetime] = useState(Date.now());
               useEffect(() => {
@@ -253,7 +253,7 @@ Name              | Type     | Description
 
 Name              | Type     | Description
 ----------------- | -------- | -----------
-**`screen`**            | Class / Function Component    | Screen components ( If the function component must call initScreen )
+**`screen`**            | Class / Function Component    | Screen component; function screens register automatically on mount
 **`sticky`**            | Class Component   | Sticky component, The context of this type of component will be returned in the instance
 **`tabLabel`**            | String   | Tab display name
 **`tabLabelRender`**            | Function   | Custom Tab rendering function, priority is higher than **`tabLabel`**
@@ -286,7 +286,7 @@ Name              | Type     | Description
 **`layoutHeight.header`**            | Number   | Total height of the Header
 **`layoutHeight.tabs`**            | Number   | Total height of the Tabs
 **`layoutHeight.screen`**            | Number   | Total height of the Screen
-**`initScreen`**            | Function   | (On Function Component) If it is a function component, it must be called
+**`initScreen`**            | Function   | (Function components only) Optional compatibility method; screens now register automatically on mount
 **`onRefresh`**            | Function   | (On Function Component) < [Read onRefresh description](#InjectionLifecycle) >
 **`onEndReached`**            | Function   | (On Function Component) < [Read onEndReached description](#InjectionLifecycle) >
 
@@ -295,6 +295,16 @@ Name              | Type     | Description
 Name              | Type     | Description
 ----------------- | -------- | -----------
 **`screenContext`**            | Object   | Get Screen context
+
+### Function screen callbacks
+
+Call the injected `onRefresh(callback)` and `onEndReached(callback)` during each render to register callbacks with the latest props and state. Each mounted page has separate registrations, which are removed on unmount. Returning to a tab with `enableCachePage={false}` registers the new page automatically; existing `initScreen()` calls can remain.
+
+For function screens, `getCurrentRef()` returns a per-mount registration object with the registered `onRefresh` / `onEndReached` methods. Class screens continue to return their component instance.
+
+### Regression tests
+
+Run `npm ci --legacy-peer-deps` followed by `npm test` with Node.js 18 or newer. Tests exercise React component lifecycles using React 17 and mocked React Native / Carousel components; they do not replace iOS / Android integration testing or define the supported RN version range.
 
 ## <a name="KnownIssues"/>Known Issues
 - If you just add a `Stack`, you can `Push`, but if you need to update or delete a `Stack`, please use [clearStacks](#Method) and then add the `Stacks` you need

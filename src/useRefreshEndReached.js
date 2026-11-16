@@ -17,9 +17,7 @@ export const triggerOnce = (screen, getRef) => {
 };
 
 export const onRefresh = (screen, callback) => {
-  if (!refreshMap.has(screen)) {
-    refreshMap.set(screen, callback);
-  }
+  refreshMap.set(screen, callback);
 };
 
 export const triggerRefresh = (screen, toggled) => {
@@ -30,9 +28,7 @@ export const triggerRefresh = (screen, toggled) => {
 };
 
 export const onEndReached = (screen, callback) => {
-  if (!endReachedhMap.has(screen)) {
-    endReachedhMap.set(screen, callback);
-  }
+  endReachedhMap.set(screen, callback);
 };
 
 export const triggerEndReached = screen => {
@@ -40,4 +36,10 @@ export const triggerEndReached = screen => {
     const callback = endReachedhMap.get(screen);
     callback && callback();
   }
+};
+
+export const clearScreen = screen => {
+  onceMap.delete(screen);
+  refreshMap.delete(screen);
+  endReachedhMap.delete(screen);
 };
